@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+backend/.venv/
+env/
+venv/
+.env
+.venv/
+.DS_Store
+
+# Uploads / Data
+backend/uploads/
+qdrant_storage/
+
+# IDE
+.idea/
+.vscode/

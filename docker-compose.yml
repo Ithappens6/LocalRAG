@@ -1,0 +1,50 @@
+version: "3.9"
+
+services:
+  # ── Vector Store ──────────────────────────────────────────────────────────
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: localrag_qdrant
+    ports:
+      - "6333:6333"   # HTTP REST
+      - "6334:6334"   # gRPC
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    restart: unless-stopped
+
+  # ── FastAPI Backend ───────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: localrag_backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    volumes:
+      - upload_storage:/app/uploads
+    depends_on:
+      - qdrant
+    restart: unless-stopped
+    extra_hosts:
+      # Allows backend container to reach Ollama running on macOS host
+      - "host.docker.internal:host-gateway"
+
+  # ── Frontend (Nginx) ──────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: localrag_frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  qdrant_storage:
+    driver: local
+  upload_storage:
+    driver: local

@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LocalRAG – Private AI Knowledge Base</title>
+  <meta name="description" content="A fully local Retrieval-Augmented Generation system powered by Ollama, Qdrant and LlamaIndex." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ── Reset & Base ───────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg-void:      #06060f;
+      --bg-deep:      #0c0c1e;
+      --bg-panel:     rgba(15, 15, 40, 0.75);
+      --bg-card:      rgba(255,255,255,0.04);
+      --bg-card-h:    rgba(255,255,255,0.08);
+      --border:       rgba(255,255,255,0.08);
+      --border-glow:  rgba(139, 92, 246, 0.4);
+      --accent:       #8b5cf6;
+      --accent-light: #a78bfa;
+      --accent-dim:   rgba(139,92,246,0.15);
+      --teal:         #22d3ee;
+      --teal-dim:     rgba(34,211,238,0.12);
+      --rose:         #f43f5e;
+      --green:        #10b981;
+      --text-1:       #f0f0ff;
+      --text-2:       #a0a0c0;
+      --text-3:       #606080;
+      --radius:       14px;
+      --radius-sm:    8px;
+      --shadow:       0 8px 32px rgba(0,0,0,0.5);
+      --shadow-glow:  0 0 40px rgba(139,92,246,0.2);
+    }
+
+    html, body {
+      height: 100%; width: 100%;
+      background: var(--bg-void);
+      color: var(--text-1);
+      font-family: 'Inter', system-ui, sans-serif;
+      font-size: 14px;
+      overflow: hidden;
+    }
+
+    /* ── Animated background mesh ──────────────────────────────────── */
+    .bg-mesh {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none;
+      background:
+        radial-gradient(ellipse 80% 60% at 20% 10%, rgba(139,92,246,0.12) 0%, transparent 60%),
+        radial-gradient(ellipse 60% 50% at 80% 80%, rgba(34,211,238,0.08) 0%, transparent 60%),
+        radial-gradient(ellipse 50% 40% at 50% 50%, rgba(244,63,94,0.04) 0%, transparent 70%);
+      animation: meshDrift 20s ease-in-out infinite alternate;
+    }
+
+    @keyframes meshDrift {
+      from { transform: scale(1) translate(0,0); }
+      to   { transform: scale(1.05) translate(-15px, 10px); }
+    }
+
+    /* ── Layout Shell ───────────────────────────────────────────────── */
+    .shell {
+      position: relative; z-index: 1;
+      display: flex; flex-direction: column;
+      height: 100vh; overflow: hidden;
+    }
+
+    /* ── Header ─────────────────────────────────────────────────────── */
+    header {
+      display: flex; align-items: center; gap: 16px;
+      padding: 14px 24px;
+      background: rgba(6,6,15,0.85);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(24px);
+      flex-shrink: 0;
+    }
+
+    .logo {
+      display: flex; align-items: center; gap: 10px;
+      font-weight: 700; font-size: 20px;
+      background: linear-gradient(135deg, var(--accent-light), var(--teal));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .logo-icon { font-size: 24px; filter: drop-shadow(0 0 8px var(--accent)); }
+
+    .header-spacer { flex: 1; }
+
+    /* Collection selector */
+    .collection-wrap {
+      display: flex; align-items: center; gap: 10px;
+    }
+    .collection-label { color: var(--text-3); font-size: 12px; }
+    select#collectionSelect {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: var(--text-1);
+      padding: 7px 12px; border-radius: var(--radius-sm);
+      font-family: inherit; font-size: 13px;
+      cursor: pointer; outline: none;
+      transition: border-color 0.2s;
+      appearance: none;
+      padding-right: 28px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23a0a0c0' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right 8px center;
+    }
+    select#collectionSelect:hover, select#collectionSelect:focus {
+      border-color: var(--accent);
+    }
+
+    /* Status pill */
+    .status-pill {
+      display: flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 20px;
+      background: var(--bg-card); border: 1px solid var(--border);
+      font-size: 12px; color: var(--text-2);
+      transition: all 0.3s;
+    }
+    .status-dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--text-3);
+      box-shadow: none;
+      transition: all 0.4s;
+    }
+    .status-pill.connected .status-dot {
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%,100% { opacity: 1; } 50% { opacity: 0.5; }
+    }
+
+    /* ── Body ───────────────────────────────────────────────────────── */
+    .body {
+      display: flex; flex: 1; overflow: hidden;
+    }
+
+    /* ── Upload Panel ───────────────────────────────────────────────── */
+    .upload-panel {
+      width: 320px; flex-shrink: 0;
+      display: flex; flex-direction: column; gap: 16px;
+      padding: 20px 16px;
+      background: var(--bg-panel);
+      border-right: 1px solid var(--border);
+      backdrop-filter: blur(24px);
+      overflow-y: auto;
+    }
+
+    .panel-title {
+      font-size: 11px; font-weight: 600; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--text-3);
+    }
+
+    /* Drop zone */
+    .drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 28px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.25s;
+      position: relative;
+      background: var(--bg-card);
+    }
+    .drop-zone:hover, .drop-zone.drag-over {
+      border-color: var(--accent);
+      background: var(--accent-dim);
+      box-shadow: var(--shadow-glow);
+    }
+    .drop-zone input[type="file"] {
+      position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%;
+    }
+    .drop-icon { font-size: 36px; margin-bottom: 12px; display: block; }
+    .drop-title { font-weight: 600; margin-bottom: 6px; }
+    .drop-sub { color: var(--text-3); font-size: 12px; line-height: 1.5; }
+
+    /* Progress ring */
+    .progress-wrap {
+      display: none; flex-direction: column; align-items: center; gap: 12px;
+      padding: 16px;
+    }
+    .progress-wrap.active { display: flex; }
+    .progress-ring-svg { transform: rotate(-90deg); }
+    .progress-ring-bg { fill: none; stroke: var(--border); stroke-width: 4; }
+    .progress-ring-bar {
+      fill: none; stroke: var(--accent); stroke-width: 4;
+      stroke-linecap: round;
+      stroke-dasharray: 188;
+      stroke-dashoffset: 188;
+      transition: stroke-dashoffset 0.4s ease;
+    }
+    .progress-label { font-size: 12px; color: var(--text-2); }
+
+    /* Collection input */
+    .collection-input-wrap { display: flex; flex-direction: column; gap: 6px; }
+    .collection-input-wrap label { font-size: 11px; color: var(--text-3); font-weight: 500; }
+    .inp {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text-1); padding: 8px 12px;
+      font-family: inherit; font-size: 13px;
+      outline: none; transition: border-color 0.2s, box-shadow 0.2s;
+      width: 100%;
+    }
+    .inp:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+
+    /* Btn */
+    .btn {
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 10px 18px; border-radius: var(--radius-sm);
+      font-family: inherit; font-size: 13px; font-weight: 600;
+      cursor: pointer; border: none; outline: none;
+      transition: all 0.2s;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), #6d28d9);
+      color: #fff; box-shadow: 0 4px 16px rgba(139,92,246,0.35);
+    }
+    .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(139,92,246,0.5); }
+    .btn-primary:active { transform: translateY(0); }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    .btn-danger {
+      background: rgba(244,63,94,0.12); color: var(--rose);
+      border: 1px solid rgba(244,63,94,0.25);
+      font-size: 12px; padding: 6px 12px;
+    }
+    .btn-danger:hover { background: rgba(244,63,94,0.22); }
+
+    /* File list */
+    .file-list { display: flex; flex-direction: column; gap: 8px; }
+    .file-item {
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 12px; border-radius: var(--radius-sm);
+      background: var(--bg-card); border: 1px solid var(--border);
+      transition: border-color 0.2s;
+      animation: slideIn 0.3s ease;
+    }
+    .file-item.success { border-color: rgba(16,185,129,0.4); }
+    .file-item.error   { border-color: rgba(244,63,94,0.4); }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateX(-12px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+    .file-ext {
+      width: 34px; height: 34px; border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--accent-dim); color: var(--accent-light);
+      font-size: 10px; font-weight: 700; font-family: 'JetBrains Mono', monospace;
+      flex-shrink: 0;
+    }
+    .file-info { flex: 1; min-width: 0; }
+    .file-name { font-size: 12px; font-weight: 500; truncate: ellipsis; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file-meta { font-size: 11px; color: var(--text-3); margin-top: 2px; }
+    .file-status { font-size: 16px; }
+
+    /* Stats card */
+    .stats-card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 14px 16px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .stats-row { display: flex; justify-content: space-between; align-items: center; }
+    .stats-key { font-size: 12px; color: var(--text-3); }
+    .stats-val { font-size: 13px; font-weight: 600; color: var(--accent-light); font-family: 'JetBrains Mono', monospace; }
+
+    /* ── Chat Panel ─────────────────────────────────────────────────── */
+    .chat-panel {
+      flex: 1; display: flex; flex-direction: column;
+      overflow: hidden;
+    }
+
+    .messages {
+      flex: 1; overflow-y: auto; padding: 24px;
+      display: flex; flex-direction: column; gap: 20px;
+      scroll-behavior: smooth;
+    }
+    .messages::-webkit-scrollbar { width: 4px; }
+    .messages::-webkit-scrollbar-track { background: transparent; }
+    .messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    /* Welcome */
+    .welcome {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      flex: 1; gap: 20px; text-align: center; padding: 40px;
+      animation: fadeUp 0.6s ease;
+    }
+    .welcome-orb {
+      width: 80px; height: 80px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, var(--accent-light), #4c1d95);
+      box-shadow: 0 0 60px rgba(139,92,246,0.5), inset 0 0 30px rgba(255,255,255,0.1);
+      display: flex; align-items: center; justify-content: center; font-size: 36px;
+      animation: orbFloat 3s ease-in-out infinite alternate;
+    }
+    @keyframes orbFloat { from { transform: translateY(0); } to { transform: translateY(-8px); } }
+    .welcome h2 { font-size: 22px; font-weight: 700; }
+    .welcome p  { color: var(--text-2); max-width: 400px; line-height: 1.7; }
+    .welcome-chips { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 8px; }
+    .chip {
+      padding: 8px 16px; border-radius: 20px;
+      background: var(--bg-card); border: 1px solid var(--border);
+      font-size: 12px; color: var(--text-2); cursor: pointer;
+      transition: all 0.2s;
+    }
+    .chip:hover { border-color: var(--accent); color: var(--accent-light); background: var(--accent-dim); }
+
+    /* Message bubbles */
+    .msg { display: flex; gap: 14px; animation: fadeUp 0.35s ease; max-width: 860px; }
+    .msg.user { flex-direction: row-reverse; align-self: flex-end; }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .avatar {
+      width: 34px; height: 34px; border-radius: 50%; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px; align-self: flex-end;
+    }
+    .avatar.ai   { background: linear-gradient(135deg, var(--accent), #4c1d95); box-shadow: 0 0 12px rgba(139,92,246,0.4); }
+    .avatar.user { background: linear-gradient(135deg, var(--teal), #0e7490); box-shadow: 0 0 12px rgba(34,211,238,0.3); }
+
+    .bubble-wrap { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .bubble {
+      padding: 14px 18px; border-radius: var(--radius);
+      line-height: 1.7; position: relative;
+      backdrop-filter: blur(12px);
+    }
+    .bubble.ai {
+      background: var(--bg-panel); border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+    }
+    .bubble.user {
+      background: linear-gradient(135deg, rgba(139,92,246,0.25), rgba(109,40,217,0.2));
+      border: 1px solid var(--border-glow);
+      border-bottom-right-radius: 4px;
+    }
+
+    /* Typing indicator */
+    .typing {
+      display: flex; align-items: center; gap: 6px;
+      padding: 14px 18px; background: var(--bg-panel);
+      border: 1px solid var(--border); border-radius: var(--radius);
+      border-bottom-left-radius: 4px; width: fit-content;
+    }
+    .typing span {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--accent); animation: typingBounce 1.2s ease infinite;
+    }
+    .typing span:nth-child(2) { animation-delay: 0.15s; }
+    .typing span:nth-child(3) { animation-delay: 0.3s; }
+    @keyframes typingBounce {
+      0%,60%,100% { transform: translateY(0); opacity: 0.5; }
+      30% { transform: translateY(-6px); opacity: 1; }
+    }
+
+    /* Source cards */
+    .sources { display: flex; flex-direction: column; gap: 8px; }
+    .sources-label { font-size: 11px; color: var(--text-3); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+    .source-cards { display: flex; flex-wrap: wrap; gap: 8px; }
+    .source-card {
+      background: var(--teal-dim); border: 1px solid rgba(34,211,238,0.18);
+      border-radius: var(--radius-sm); padding: 10px 14px;
+      max-width: 280px; cursor: default;
+      animation: fadeUp 0.3s ease;
+      transition: all 0.2s;
+    }
+    .source-card:hover { border-color: var(--teal); background: rgba(34,211,238,0.18); }
+    .source-name { font-size: 11px; font-weight: 600; color: var(--teal); margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+    .source-score { font-size: 10px; background: rgba(34,211,238,0.1); color: var(--teal); border-radius: 4px; padding: 1px 5px; font-family: 'JetBrains Mono', monospace; }
+    .source-excerpt { font-size: 11px; color: var(--text-2); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+    /* ── Input bar ──────────────────────────────────────────────────── */
+    .input-bar {
+      padding: 16px 24px;
+      border-top: 1px solid var(--border);
+      background: rgba(6,6,15,0.85);
+      backdrop-filter: blur(24px);
+      display: flex; gap: 12px; align-items: flex-end;
+    }
+    .input-wrap {
+      flex: 1; display: flex; align-items: flex-end; gap: 0;
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .input-wrap:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+    #queryInput {
+      flex: 1; background: transparent; border: none; outline: none;
+      color: var(--text-1); font-family: inherit; font-size: 14px;
+      padding: 14px 16px; resize: none; max-height: 120px;
+      overflow-y: auto; line-height: 1.5;
+    }
+    #queryInput::placeholder { color: var(--text-3); }
+
+    .btn-send {
+      background: linear-gradient(135deg, var(--accent), #6d28d9);
+      color: #fff; border: none; padding: 12px 20px;
+      font-size: 18px; cursor: pointer;
+      transition: all 0.2s; flex-shrink: 0; align-self: stretch;
+      display: flex; align-items: center; justify-content: center;
+      gap: 8px; font-family: inherit; min-width: 52px;
+    }
+    .btn-send:hover { background: linear-gradient(135deg, var(--accent-light), var(--accent)); }
+    .btn-send:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* ── Toast ──────────────────────────────────────────────────────── */
+    .toast-container {
+      position: fixed; bottom: 24px; right: 24px;
+      display: flex; flex-direction: column; gap: 10px; z-index: 9999;
+    }
+    .toast {
+      padding: 12px 18px; border-radius: var(--radius-sm);
+      background: var(--bg-panel); backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      font-size: 13px; max-width: 320px;
+      display: flex; align-items: center; gap: 10px;
+      animation: toastIn 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+      box-shadow: var(--shadow);
+    }
+    .toast.success { border-color: rgba(16,185,129,0.4); }
+    .toast.error   { border-color: rgba(244,63,94,0.4); }
+    .toast.info    { border-color: var(--border-glow); }
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateX(30px) scale(0.95); }
+      to   { opacity: 1; transform: translateX(0) scale(1); }
+    }
+    @keyframes toastOut {
+      to { opacity: 0; transform: translateX(30px) scale(0.9); }
+    }
+
+    /* ── Divider / scrollbar clean ─────────────────────────────────── */
+    .upload-panel::-webkit-scrollbar { width: 4px; }
+    .upload-panel::-webkit-scrollbar-track { background: transparent; }
+    .upload-panel::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    /* ── Utility ───────────────────────────────────────────────────── */
+    .text-muted { color: var(--text-3); }
+    .gap-4 { gap: 4px; }
+    hr.divider { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
+  </style>
+</head>
+<body>
+
+<div class="bg-mesh"></div>
+
+<div class="shell">
+  <!-- ── Header ───────────────────────────── -->
+  <header>
+    <div class="logo">
+      <span class="logo-icon">🔮</span>
+      LocalRAG
+    </div>
+
+    <div class="header-spacer"></div>
+
+    <div class="collection-wrap">
+      <span class="collection-label">Collection</span>
+      <select id="collectionSelect">
+        <option value="local_rag">local_rag</option>
+      </select>
+    </div>
+
+    <div id="statusPill" class="status-pill">
+      <div class="status-dot"></div>
+      <span id="statusText">Connecting…</span>
+    </div>
+  </header>
+
+  <!-- ── Body ─────────────────────────────── -->
+  <div class="body">
+
+    <!-- Upload Panel -->
+    <aside class="upload-panel">
+      <div class="panel-title">📁 Documents</div>
+
+      <!-- Drop zone -->
+      <div class="drop-zone" id="dropZone">
+        <input type="file" id="fileInput" multiple
+          accept=".pdf,.txt,.md,.docx" />
+        <span class="drop-icon">☁️</span>
+        <div class="drop-title">Drop files here</div>
+        <div class="drop-sub">PDF, TXT, DOCX, MD<br/>Click or drag to upload</div>
+      </div>
+
+      <!-- Progress ring (shown during ingest) -->
+      <div class="progress-wrap" id="progressWrap">
+        <svg class="progress-ring-svg" width="64" height="64" viewBox="0 0 64 64">
+          <circle class="progress-ring-bg" cx="32" cy="32" r="30" />
+          <circle class="progress-ring-bar" id="progressBar" cx="32" cy="32" r="30" />
+        </svg>
+        <div class="progress-label" id="progressLabel">Ingesting…</div>
+      </div>
+
+      <!-- Collection for upload -->
+      <div class="collection-input-wrap">
+        <label for="uploadCollection">Target collection</label>
+        <input class="inp" id="uploadCollection" type="text"
+          value="local_rag" placeholder="collection name" />
+      </div>
+
+      <!-- File list -->
+      <div class="file-list" id="fileList"></div>
+
+      <!-- Stats -->
+      <hr class="divider" />
+      <div class="panel-title">⚡ Stats</div>
+      <div class="stats-card" id="statsCard">
+        <div class="stats-row">
+          <span class="stats-key">Collection</span>
+          <span class="stats-val" id="statName">—</span>
+        </div>
+        <div class="stats-row">
+          <span class="stats-key">Items</span>
+          <span class="stats-val" id="statVectors">—</span>
+        </div>
+        <div class="stats-row">
+          <span class="stats-key">Ollama</span>
+          <span class="stats-val" id="statOllama">—</span>
+        </div>
+        <div class="stats-row">
+          <span class="stats-key">Qdrant</span>
+          <span class="stats-val" id="statQdrant">—</span>
+        </div>
+      </div>
+
+      <!-- Collections list with delete -->
+      <div class="panel-title">🗄️ All Collections</div>
+      <div class="file-list" id="collectionsList"></div>
+    </aside>
+
+    <!-- Chat Panel -->
+    <main class="chat-panel">
+      <div class="messages" id="messages">
+        <!-- Welcome screen -->
+        <div class="welcome" id="welcomeScreen">
+          <div class="welcome-orb">🔮</div>
+          <h2>Ask your documents anything</h2>
+          <p>Upload PDFs, text files, or docs on the left, then ask questions powered by local AI running entirely on your machine.</p>
+          <div class="welcome-chips">
+            <div class="chip" onclick="setQuery('Summarize the key points from my documents')">Summarize key points</div>
+            <div class="chip" onclick="setQuery('What are the main topics discussed?')">Main topics</div>
+            <div class="chip" onclick="setQuery('List the most important facts mentioned')">Important facts</div>
+            <div class="chip" onclick="setQuery('What conclusions are drawn in the documents?')">Conclusions</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Input bar -->
+      <div class="input-bar">
+        <div class="input-wrap">
+          <textarea id="queryInput" rows="1"
+            placeholder="Ask anything about your documents…"></textarea>
+        </div>
+        <button class="btn-send" id="sendBtn" onclick="sendQuery()" title="Send">
+          ▶
+        </button>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- Toasts -->
+<div class="toast-container" id="toastContainer"></div>
+
+<script>
+// ── Config ───────────────────────────────────────────────────────────────────
+const API = 'http://localhost:8000';
+
+// ── State ────────────────────────────────────────────────────────────────────
+let isQuerying = false;
+
+// ── DOM refs ─────────────────────────────────────────────────────────────────
+const messages        = document.getElementById('messages');
+const welcomeScreen   = document.getElementById('welcomeScreen');
+const queryInput      = document.getElementById('queryInput');
+const sendBtn         = document.getElementById('sendBtn');
+const dropZone        = document.getElementById('dropZone');
+const fileInput       = document.getElementById('fileInput');
+const fileList        = document.getElementById('fileList');
+const progressWrap    = document.getElementById('progressWrap');
+const progressBar     = document.getElementById('progressBar');
+const progressLabel   = document.getElementById('progressLabel');
+const collectionSelect = document.getElementById('collectionSelect');
+const uploadCollection = document.getElementById('uploadCollection');
+const collectionsList = document.getElementById('collectionsList');
+const statusPill      = document.getElementById('statusPill');
+const statusText      = document.getElementById('statusText');
+
+// ── Toast ─────────────────────────────────────────────────────────────────────
+function toast(msg, type='info', duration=4000) {
+  const icons = { success:'✅', error:'❌', info:'ℹ️' };
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.innerHTML = `<span>${icons[type]}</span><span>${msg}</span>`;
+  document.getElementById('toastContainer').appendChild(el);
+  setTimeout(() => {
+    el.style.animation = 'toastOut 0.3s ease forwards';
+    setTimeout(() => el.remove(), 320);
+  }, duration);
+}
+
+// ── Health check ──────────────────────────────────────────────────────────────
+async function checkHealth() {
+  try {
+    const res = await fetch(`${API}/health`);
+    const data = await res.json();
+    const ok = data.status === 'ok';
+    statusPill.classList.toggle('connected', ok);
+    statusText.textContent = ok ? 'Connected' : 'Degraded';
+    document.getElementById('statOllama').textContent = data.ollama === 'ok' ? '✓' : '✗';
+    document.getElementById('statQdrant').textContent = data.qdrant === 'ok' ? '✓' : '✗';
+    if (ok) loadCollections();
+  } catch(e) {
+    statusPill.classList.remove('connected');
+    statusText.textContent = 'Offline';
+  }
+}
+
+// ── Collections ───────────────────────────────────────────────────────────────
+async function loadCollections() {
+  try {
+    const res  = await fetch(`${API}/collections`);
+    const data = await res.json();
+    const cols = data.collections || [];
+
+    // Populate header select
+    const current = collectionSelect.value;
+    collectionSelect.innerHTML = '';
+    cols.forEach(c => {
+      const opt = document.createElement('option');
+      opt.value = c.name; opt.textContent = c.name;
+      if (c.name === current) opt.selected = true;
+      collectionSelect.appendChild(opt);
+    });
+    if (!cols.find(c => c.name === current) && cols.length)
+      collectionSelect.value = cols[0].name;
+
+    // Stats card
+    const active = cols.find(c => c.name === collectionSelect.value);
+    if (active) {
+      document.getElementById('statName').textContent    = active.name;
+      document.getElementById('statVectors').textContent = (active.points_count || active.vectors_count || 0).toLocaleString();
+    }
+
+    // Collections list
+    collectionsList.innerHTML = '';
+    cols.forEach(c => {
+      const item = document.createElement('div');
+      item.className = 'file-item';
+      item.innerHTML = `
+        <div class="file-ext">DB</div>
+        <div class="file-info">
+          <div class="file-name">${c.name}</div>
+          <div class="file-meta">${(c.points_count || c.vectors_count || 0).toLocaleString()} items</div>
+        </div>
+        <button class="btn btn-danger" onclick="deleteCollection('${c.name}')">🗑</button>
+      `;
+      collectionsList.appendChild(item);
+    });
+  } catch(e) { console.warn('Collections load failed', e); }
+}
+
+async function deleteCollection(name) {
+  if (!confirm(`Delete collection "${name}"? This cannot be undone.`)) return;
+  try {
+    await fetch(`${API}/collection/${name}`, { method: 'DELETE' });
+    toast(`Collection "${name}" deleted`, 'success');
+    loadCollections();
+  } catch(e) { toast('Delete failed: ' + e.message, 'error'); }
+}
+
+// ── Drop zone ─────────────────────────────────────────────────────────────────
+dropZone.addEventListener('dragover', e => {
+  e.preventDefault();
+  dropZone.classList.add('drag-over');
+});
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('drag-over');
+  handleFiles([...e.dataTransfer.files]);
+});
+fileInput.addEventListener('change', () => handleFiles([...fileInput.files]));
+
+// ── File upload ───────────────────────────────────────────────────────────────
+async function handleFiles(files) {
+  if (!files.length) return;
+
+  const collection = uploadCollection.value.trim() || 'local_rag';
+  const CIRCUMFERENCE = 2 * Math.PI * 30;
+
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const ext  = file.name.split('.').pop().toUpperCase();
+    const size  = (file.size / 1024).toFixed(1) + ' KB';
+
+    // Show progress ring
+    progressWrap.classList.add('active');
+    const progress = ((i) / files.length) * 100;
+    progressBar.style.strokeDashoffset = CIRCUMFERENCE - (progress / 100) * CIRCUMFERENCE;
+    progressLabel.textContent = `Ingesting ${i+1}/${files.length}: ${file.name}`;
+
+    // Add file item (pending)
+    const item = document.createElement('div');
+    item.className = 'file-item';
+    item.id = `file-${i}`;
+    item.innerHTML = `
+      <div class="file-ext">${ext}</div>
+      <div class="file-info">
+        <div class="file-name">${file.name}</div>
+        <div class="file-meta">${size} · ${collection}</div>
+      </div>
+      <span class="file-status">⏳</span>
+    `;
+    fileList.prepend(item);
+
+    // Upload
+    const form = new FormData();
+    form.append('file', file);
+    form.append('collection', collection);
+
+    try {
+      const res  = await fetch(`${API}/upload`, { method: 'POST', body: form });
+      const data = await res.json();
+
+      if (res.ok) {
+        item.classList.add('success');
+        item.querySelector('.file-status').textContent = '✅';
+        item.querySelector('.file-meta').textContent = `${size} · ${data.chunks} chunks`;
+        toast(`Ingested "${file.name}" → ${data.chunks} chunks`, 'success');
+      } else {
+        throw new Error(data.detail || 'Upload failed');
+      }
+    } catch(e) {
+      item.classList.add('error');
+      item.querySelector('.file-status').textContent = '❌';
+      toast(`Failed: ${e.message}`, 'error');
+    }
+
+    // Complete ring at end
+    if (i === files.length - 1) {
+      progressBar.style.strokeDashoffset = 0;
+      progressLabel.textContent = 'Done!';
+      setTimeout(() => {
+        progressWrap.classList.remove('active');
+        progressBar.style.strokeDashoffset = CIRCUMFERENCE;
+      }, 1200);
+    }
+  }
+
+  fileInput.value = '';
+  loadCollections();
+}
+
+// ── Query ─────────────────────────────────────────────────────────────────────
+function setQuery(text) {
+  queryInput.value = text;
+  queryInput.dispatchEvent(new Event('input'));
+  queryInput.focus();
+}
+
+queryInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendQuery(); }
+});
+
+// Auto-resize textarea
+queryInput.addEventListener('input', () => {
+  queryInput.style.height = 'auto';
+  queryInput.style.height = Math.min(queryInput.scrollHeight, 120) + 'px';
+});
+
+async function sendQuery() {
+  const q = queryInput.value.trim();
+  if (!q || isQuerying) return;
+  isQuerying = true;
+  sendBtn.disabled = true;
+
+  // Hide welcome
+  welcomeScreen?.remove();
+
+  // Add user bubble
+  appendMessage('user', q);
+  queryInput.value = '';
+  queryInput.style.height = 'auto';
+
+  // Add AI typing indicator
+  const typingId = 'typing-' + Date.now();
+  appendTyping(typingId);
+  scrollToBottom();
+
+  const collection = collectionSelect.value || 'local_rag';
+
+  try {
+    const resp = await fetch(`${API}/query`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, collection }),
+    });
+
+    if (!resp.ok) throw new Error(`Server error ${resp.status}`);
+
+    // Remove typing, add AI bubble
+    document.getElementById(typingId)?.remove();
+    const { bubbleEl, textEl } = appendMessage('ai', '');
+
+    const reader  = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let   buffer  = '';
+    let   sources = null;
+    let   metrics = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+
+      for (const line of lines) {
+        if (line.startsWith('event: sources')) continue;
+        if (line.startsWith('event: metrics')) continue;
+        if (line.startsWith('event: done'))    continue;
+        if (line.startsWith('event: error')) {
+          toast('Query error from server', 'error'); continue;
+        }
+        if (line.startsWith('data: ')) {
+          const payload = line.slice(6);
+          if (payload === '[DONE]') break;
+          // Try parse as JSON (sources event data)
+          try {
+            const parsed = JSON.parse(payload);
+            if (Array.isArray(parsed)) { sources = parsed; continue; }
+            if (parsed.retrieval_ms !== undefined) { metrics = parsed; continue; }
+          } catch (_) {}
+          textEl.textContent += payload;
+          scrollToBottom();
+        }
+      }
+    }
+
+    // Render sources
+    if (sources && sources.length) {
+      renderSources(bubbleEl.parentElement, sources);
+    }
+    // Render metrics
+    if (metrics) {
+      renderMetrics(bubbleEl.parentElement, metrics);
+    }
+
+  } catch(e) {
+    document.getElementById(typingId)?.remove();
+    appendMessage('ai', `⚠️ Error: ${e.message}`);
+    toast(e.message, 'error');
+  }
+
+  isQuerying = false;
+  sendBtn.disabled = false;
+  scrollToBottom();
+}
+
+// ── Chat helpers ──────────────────────────────────────────────────────────────
+function appendMessage(role, text) {
+  const wrap = document.createElement('div');
+  wrap.className = `msg ${role}`;
+
+  const avatar = document.createElement('div');
+  avatar.className = `avatar ${role}`;
+  avatar.textContent = role === 'ai' ? '🔮' : '👤';
+
+  const bubbleWrap = document.createElement('div');
+  bubbleWrap.className = 'bubble-wrap';
+
+  const bubble = document.createElement('div');
+  bubble.className = `bubble ${role}`;
+  bubble.textContent = text;
+
+  bubbleWrap.appendChild(bubble);
+  wrap.appendChild(avatar);
+  wrap.appendChild(bubbleWrap);
+  messages.appendChild(wrap);
+  scrollToBottom();
+  return { bubbleEl: bubble, textEl: bubble, wrapEl: bubbleWrap };
+}
+
+function appendTyping(id) {
+  const wrap = document.createElement('div');
+  wrap.className = 'msg ai'; wrap.id = id;
+
+  const avatar = document.createElement('div');
+  avatar.className = 'avatar ai'; avatar.textContent = '🔮';
+
+  const typing = document.createElement('div');
+  typing.className = 'typing';
+  typing.innerHTML = '<span></span><span></span><span></span>';
+
+  wrap.appendChild(avatar); wrap.appendChild(typing);
+  messages.appendChild(wrap);
+}
+
+function renderSources(bubbleWrap, sources) {
+  const sourceDiv = document.createElement('div');
+  sourceDiv.className = 'sources';
+  sourceDiv.innerHTML = `<div class="sources-label">📎 Sources</div><div class="source-cards" id="sc-${Date.now()}"></div>`;
+  const cardsWrap = sourceDiv.querySelector('.source-cards');
+
+  sources.forEach(s => {
+    const card = document.createElement('div');
+    card.className = 'source-card';
+    card.innerHTML = `
+      <div class="source-name">
+        📄 ${s.filename}
+        <span class="source-score">${(s.score*100).toFixed(0)}%</span>
+      </div>
+      <div class="source-excerpt">${s.excerpt}</div>
+    `;
+    cardsWrap.appendChild(card);
+  });
+
+  bubbleWrap.appendChild(sourceDiv);
+}
+
+function renderMetrics(bubbleWrap, metrics) {
+  const metricsDiv = document.createElement('div');
+  metricsDiv.style = "font-size: 10px; color: var(--text-3); font-family: 'JetBrains Mono', monospace; margin-top: 4px; padding-left: 2px;";
+  metricsDiv.innerHTML = `⏱️ Retrieval: ${metrics.retrieval_ms}ms | Generation: ${metrics.generation_ms}ms`;
+  bubbleWrap.appendChild(metricsDiv);
+}
+
+function scrollToBottom() {
+  messages.scrollTop = messages.scrollHeight;
+}
+
+// ── Sync collection select → upload target ────────────────────────────────────
+collectionSelect.addEventListener('change', () => {
+  uploadCollection.value = collectionSelect.value;
+  loadCollections();
+});
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+checkHealth();
+setInterval(checkHealth, 30000);
+</script>
+</body>
+</html>
